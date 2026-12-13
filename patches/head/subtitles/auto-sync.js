@@ -14,7 +14,10 @@
 //   2. otherwise a subtitle whose release name matches the name of the
 //      playing file (same release group and source) — likely, labelled as
 //      such. It may be the selected subtitle itself, which then stays put.
-// With neither, nothing is changed and the toast says so.
+//   3. on the button press only, a guess: when at least three subtitles
+//      made for the same kind of source (BluRay, WEB, DVD) give the same
+//      answer. Labelled as a guess.
+// With none of these, nothing is changed and the toast says so.
 //
 // Matching: every pair of line starts (reference, selected) closer than
 // two minutes votes for their time difference; a real offset shows up as a
@@ -39,6 +42,7 @@
     var WINDOW_MS = 120000;   // largest offset looked for
     var BIN_MS = 100;
     var MAX_REFS = 3;
+    var MAX_SOURCE_REFS = 6;
     var SCALES = [
         { f: 1, label: '' },
         { f: 25 / 23.976, label: '23.976 fps' },
@@ -196,12 +200,16 @@
             .split(/[^a-z0-9]+/).filter(function(t) { return t.length > 1; });
     }
 
-    var SOURCES = ['bluray', 'bdrip', 'brrip', 'bdremux', 'remux', 'webrip', 'web', 'webdl', 'hdtv', 'dvdrip', 'hdrip', 'hdcam', 'cam', 'ts', 'telesync'];
+    var SOURCES = ['bluray', 'bdrip', 'brrip', 'bdremux', 'remux', 'webrip', 'web', 'webdl', 'hdtv', 'dvdrip', 'dvd', 'hdrip', 'hdcam', 'cam', 'ts', 'telesync'];
+    var WEB_TAGS = ['amzn', 'nf', 'dsnp', 'hmax', 'atvp', 'hulu', 'itunes', 'max', 'pcok'];
 
     function sourceOf(toks) {
         for (var i = 0; i < toks.length; i++) {
             var t = toks[i];
             if (t === 'dl' && i > 0 && toks[i - 1] === 'web') return 'web';
+            if (t === 'ray' && i > 0 && toks[i - 1] === 'blu') return 'bluray';
+            if (WEB_TAGS.indexOf(t) !== -1) return 'web';
+            if (t === 'dvd') return 'dvdrip';
             if (SOURCES.indexOf(t) !== -1) {
                 if (t === 'webdl' || t === 'webrip') return 'web';
                 if (t === 'bdrip' || t === 'brrip' || t === 'bdremux' || t === 'remux') return 'bluray';
@@ -264,6 +272,34 @@
         }
         hash.sort(function(a, b) { return b.rank - a.rank; });
         return (hash.length ? hash : name).slice(0, MAX_REFS);
+    }
+
+    function sourceOfNames(names) {
+        for (var i = 0; i < (names || []).length; i++) {
+            var src = sourceOf(tokens(names[i]));
+            if (src) return src;
+        }
+        return null;
+    }
+
+    // Looser candidates: subtitles made for the same kind of source as the
+    // playing file (BluRay, WEB, DVD…). One of them proves nothing, so they
+    // are only used when several agree (see solveByAgreement).
+    // → [{ url, lang, kind: 'source' }]. Pure, for tests.
+    function pickBySource(list, names) {
+        var want = sourceOfNames(names), out = [], seen = {};
+        if (!want) return out;
+        for (var i = 0; i < (list || []).length; i++) {
+            var s = list[i];
+            if (!s || typeof s.url !== 'string' || seen[s.url]) continue;
+            seen[s.url] = true;
+            var labels = [s.movieReleaseName, s.subtitleFileName, s.filename, s.title, s.name, s.id], hit = false;
+            for (var l = 0; l < labels.length; l++) {
+                if (typeof labels[l] === 'string' && sourceOf(tokens(labels[l])) === want) hit = true;
+            }
+            if (hit) out.push({ url: s.url, lang: s.lang, kind: 'source' });
+        }
+        return out.slice(0, MAX_SOURCE_REFS);
     }
 
     // What is playing: { type, id, hash, size, filename, names } from the core.
@@ -377,6 +413,41 @@
         return next();
     }
 
+    // Largest group of results that agree on speed and (within 0.4 s) on
+    // delay. Pure, for tests. → { members: [...], delay } or null
+    function agreement(results) {
+        var best = null;
+        for (var i = 0; i < results.length; i++) {
+            var group = [];
+            for (var j = 0; j < results.length; j++) {
+                if (results[j].scale === results[i].scale && Math.abs(results[j].delay - results[i].delay) <= 400) group.push(results[j]);
+            }
+            if (!best || group.length > best.length) best = group;
+        }
+        // Labels are often wrong, so a guess needs three that agree and
+        // at least two thirds of the candidates behind it.
+        if (!best || best.length < 3 || best.length * 3 < results.length * 2) return null;
+        var d = best.map(function(r) { return r.delay; }).sort(function(a, b) { return a - b; });
+        return { members: best, delay: d[Math.floor(d.length / 2)] };
+    }
+
+    // Same-source candidates: used only when most of them give the same answer.
+    function solveByAgreement(sub, refs) {
+        return Promise.all(refs.map(function(ref) {
+            return fetchText(ref.url).then(function(text) {
+                var r = solve(sub, parseStarts(text));
+                log('source reference', ref.lang, JSON.stringify({ ok: r.ok, delay: r.delay, scale: r.scale, reason: r.reason }));
+                return r.ok ? r : null;
+            }).catch(function() { return null; });
+        })).then(function(all) {
+            var ok = all.filter(Boolean);
+            var a = agreement(ok);
+            if (!a) return null;
+            var r = a.members[0];
+            return { ok: true, delay: a.delay, scale: r.scale, votes: r.votes, share: r.share, kind: 'source', agreed: a.members.length };
+        });
+    }
+
     // ── run ─────────────────────────────────────────────────────────
     var busy = false;
 
@@ -398,8 +469,18 @@
             return listSubtitles(f).then(function(all) {
                 var refs = pickReferences(all, f.names);
                 log('references:', refs.length, refs.length ? refs[0].kind : '-', 'hash known:', !!f.hash);
-                if (!refs.length) return { ok: false, reason: 'no-reference' };
-                return solveAgainst(sub, refs).then(function(r) { return r || { ok: false, reason: 'no-clear-match' }; });
+                var file = f.names.length ? f.names[0] : null;
+                function bySource(failReason) {
+                    var loose = pickBySource(all, f.names);
+                    log('same-source candidates:', loose.length, sourceOfNames(f.names));
+                    // A guess: only on the button press, never by itself.
+                    if (quiet || loose.length < 3) return { ok: false, reason: failReason, file: file, listed: all.length };
+                    return solveByAgreement(sub, loose).then(function(r) {
+                        return r || { ok: false, reason: failReason, file: file, listed: all.length };
+                    });
+                }
+                if (!refs.length) return bySource(file ? 'no-reference' : 'no-name');
+                return solveAgainst(sub, refs).then(function(r) { return r || bySource('no-clear-match'); });
             });
         }).catch(function(e) {
             log('auto-sync failed:', e && e.message);
@@ -417,17 +498,22 @@
                 var sec = (r.delay / 1000).toFixed(2);
                 toast('Subtitles synced: ' + (r.delay >= 0 ? '+' : '') + sec + ' s' +
                     (r.scale !== 1 ? '\n(speed corrected)' : '') +
-                    (r.kind === 'name' ? '\n(matched by file name)' : ''), 3000);
+                    (r.kind === 'name' ? '\n(matched by file name)' : '') +
+                    (r.kind === 'source' ? '\n(a guess: ' + r.agreed + ' subtitles of the same source agree)' : ''), 3500);
                 log('delay ->', r.delay, 'scale', r.scale, 'votes', r.votes, 'kind', r.kind);
             } else if (!quiet) {
                 var why = {
                     'no-video': 'Auto-sync: could not identify this video',
-                    'no-reference': 'Auto-sync: no subtitle is known to match this file.\nUse Red then Blue when a line is spoken.',
+                    'no-reference': 'Auto-sync: no subtitle matches this file.\nUse Red then Blue when a line is spoken.',
+                    'no-name': 'Auto-sync: this stream does not tell its file name.\nUse Red then Blue when a line is spoken.',
                     'no-clear-match': 'Auto-sync: this subtitle does not line up.\nTry another subtitle.',
                     'too-few-lines': 'Auto-sync: this subtitle is too short to match',
                     'network': 'Auto-sync: could not load the subtitle lists'
                 }[r.reason] || 'Auto-sync failed';
-                toast(why, 4000);
+                if (r.file && (r.reason === 'no-reference' || r.reason === 'no-clear-match')) {
+                    why += '\nFile: ' + (r.file.length > 60 ? r.file.slice(0, 59) + '…' : r.file) + ' (' + r.listed + ' subtitles checked)';
+                }
+                toast(why, 6000);
             }
             return r;
         });
@@ -465,6 +551,8 @@
         parseStarts: parseStarts,
         cueStarts: cueStarts,
         pickReferences: pickReferences,
+        pickBySource: pickBySource,
+        agreement: agreement,
         releaseMatch: releaseMatch
     };
 })();
