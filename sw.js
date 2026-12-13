@@ -1,4 +1,4 @@
-var CACHE_NAME = 'stremio-vidaa-v10-c28e33d';
+var CACHE_NAME = 'stremio-vidaa-v10-1296440';
 // Per release channel: 'stremio-vidaa-v' (stable) or 'stremio-vidaa-<channel>-v'.
 // Stable and beta sites share one github.io origin, so neither may delete
 // the other's cache.
