@@ -23,7 +23,7 @@
             if (!existing) {
                 var style = document.createElement('style');
                 style.id = STYLE_ID;
-                style.textContent = 'html, body, body *, #root, #root * { font-family: Arial, "Segoe UI", Roboto, sans-serif !important; word-spacing: normal !important; letter-spacing: normal !important; font-synthesis: none !important; }';
+                style.textContent = 'html, body, body *, #root, #root * { font-family: "VidaaHebrew", Arial, "Segoe UI", Roboto, sans-serif !important; word-spacing: normal !important; letter-spacing: normal !important; font-synthesis: none !important; }';
                 (document.head || document.documentElement).appendChild(style);
             }
             document.documentElement.setAttribute('data-vidaa-system-font', 'true');
