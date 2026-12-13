@@ -311,11 +311,16 @@
     // Toggle with Info (457) or Red (403) — simple on/off, no auto-hide.
     // The `when` gate reads the toggle live, so the enable/disable machinery
     // around add/removeEventListener disappears.
-    window.__vidaaKeys.on(['info', 'red'], function() {
+    function toggleStats() {
         statsVisible = !statsVisible;
         if (overlay) overlay.style.display = statsVisible ? 'block' : 'none';
         log('Stats overlay', statsVisible ? 'shown' : 'hidden');
-    }, { route: 'player', when: function() { return isEnabled(); } });
+        return statsVisible;
+    }
+    window.__vidaaKeys.on(['info', 'red'], toggleStats, { route: 'player', when: function() { return isEnabled(); } });
+    // On-screen player button (patches/head/player/onscreen-buttons.js).
+    // Returns null when the overlay is switched off in Settings.
+    window.__vidaaToggleStreamStats = function() { return isEnabled() ? toggleStats() : null; };
 
     function init() {
         if (!isEnabled()) {

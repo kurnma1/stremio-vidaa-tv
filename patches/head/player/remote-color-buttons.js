@@ -17,7 +17,7 @@
     }, { route: 'nonplayer' });
 
     // Green (404) — toggle server health overlay (any screen).
-    window.__vidaaKeys.on('green', function() {
+    function toggleHealth() {
         if (healthOverlay) { healthOverlay.remove(); healthOverlay = null; return; }
         var h = window.__SERVER_HEALTH__ || {};
         var url = window.__STREMIO_SERVER_URL__ || 'default';
@@ -39,7 +39,12 @@
             + note;
         document.body.appendChild(healthOverlay);
         setTimeout(function() { if (healthOverlay) { healthOverlay.remove(); healthOverlay = null; } }, 10000);
-    });
+    }
+    window.__vidaaKeys.on('green', toggleHealth);
+    // On-screen player button (patches/head/player/onscreen-buttons.js).
+    window.__vidaaShowServerHealth = function(show) {
+        if (!!healthOverlay !== !!show) toggleHealth();
+    };
 
     // Blue (406) — force transcode current stream (reloads player).
     // Only useful if a streaming server is configured. Do not require the

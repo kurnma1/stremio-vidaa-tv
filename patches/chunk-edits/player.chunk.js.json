@@ -56,6 +56,11 @@
       "note": "Subtitle tap-to-sync (patches/head/subtitles/tap-sync.js): expose the player's own subtitle-delay setter.",
       "find": "dn=e=>{C.setProp(\"extraSubtitlesDelay\",e)}",
       "replace": "dn=window.__vidaaSetExtraSubDelay=e=>{C.setProp(\"extraSubtitlesDelay\",e)}"
+    },
+    {
+      "note": "Control bar: on-screen Video Fit and Stream Stats buttons (patches/head/player/onscreen-buttons.js), after the speed button.",
+      "find": "(0,r.Yr)(n,(0,o.a0)(D,{icon:\"speed\",onClick:R}),null),",
+      "replace": "(0,r.Yr)(n,(0,o.a0)(D,{icon:\"speed\",onClick:R}),null),(0,r.Yr)(n,(0,o.a0)(D,{icon:\"maximize\",onClick:()=>{window.__vidaaBarButton&&window.__vidaaBarButton(\"fit\")}}),null),(0,r.Yr)(n,(0,o.a0)(D,{icon:\"network\",onClick:()=>{window.__vidaaBarButton&&window.__vidaaBarButton(\"stats\")}}),null),"
     }
   ],
   "fixTrailingNewline": "ensure"
