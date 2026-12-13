@@ -58,9 +58,9 @@
       "replace": "dn=window.__vidaaSetExtraSubDelay=e=>{C.setProp(\"extraSubtitlesDelay\",e)}"
     },
     {
-      "note": "Control bar: on-screen Video Fit and Stream Stats buttons (patches/head/player/onscreen-buttons.js), after the speed button.",
+      "note": "Control bar: on-screen Video Fit, Stream Stats and subtitle Auto-Sync buttons (patches/head/player/onscreen-buttons.js), after the speed button.",
       "find": "(0,r.Yr)(n,(0,o.a0)(D,{icon:\"speed\",onClick:R}),null),",
-      "replace": "(0,r.Yr)(n,(0,o.a0)(D,{icon:\"speed\",onClick:R}),null),(0,r.Yr)(n,(0,o.a0)(D,{icon:\"maximize\",onClick:()=>{window.__vidaaBarButton&&window.__vidaaBarButton(\"fit\")}}),null),(0,r.Yr)(n,(0,o.a0)(D,{icon:\"network\",onClick:()=>{window.__vidaaBarButton&&window.__vidaaBarButton(\"stats\")}}),null),"
+      "replace": "(0,r.Yr)(n,(0,o.a0)(D,{icon:\"speed\",onClick:R}),null),(0,r.Yr)(n,(0,o.a0)(D,{icon:\"maximize\",onClick:()=>{window.__vidaaBarButton&&window.__vidaaBarButton(\"fit\")}}),null),(0,r.Yr)(n,(0,o.a0)(D,{icon:\"network\",onClick:()=>{window.__vidaaBarButton&&window.__vidaaBarButton(\"stats\")}}),null),(0,r.Yr)(n,(0,o.a0)(D,{icon:\"cloud-sync\",onClick:()=>{window.__vidaaBarButton&&window.__vidaaBarButton(\"sync\")}}),null),"
     }
   ],
   "fixTrailingNewline": "ensure"
