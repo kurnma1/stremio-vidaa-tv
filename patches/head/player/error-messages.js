@@ -5,11 +5,16 @@
         var msg = err.message || '';
         var code = err.code || 0;
 
+        // Offers another version of the same title (player/next-source.js).
+        if (window.__vidaaNextSource) window.__vidaaNextSource.onError(err);
+
         if (window.__DV_PROFILE7_DETECTED__ && window.__STREAM_INFO__ && window.__STREAM_INFO__.stallCheck) {
             return 'Dolby Vision stream (' + window.__DV_PROFILE7_DETECTED__ + ') failed to render. Try an MKV source or use a streaming server for transcoding.';
         }
         if (msg.indexOf('not supported') !== -1 || msg === 'MEDIA_ERR_SRC_NOT_SUPPORTED') {
-            return 'This video codec is not supported by your TV. Try a different source, or configure a streaming server for transcoding (Settings \u2192 Server).';
+            // The same error covers dead links, torrents without a server and
+            // unsupported formats, so do not blame the codec.
+            return 'The TV could not open this version. The link may be dead, it may be a torrent, or the TV does not support the file.';
         }
         if (msg === 'MEDIA_ERR_DECODE') {
             return 'Video decode error \u2014 the codec may not be compatible. Try a different source or enable transcoding.';

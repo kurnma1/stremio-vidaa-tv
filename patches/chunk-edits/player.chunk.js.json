@@ -61,6 +61,11 @@
       "note": "Control bar: on-screen Video Fit, Stream Stats and subtitle Auto-Sync buttons (patches/head/player/onscreen-buttons.js), after the speed button.",
       "find": "(0,r.Yr)(n,(0,o.a0)(D,{icon:\"speed\",onClick:R}),null),",
       "replace": "(0,r.Yr)(n,(0,o.a0)(D,{icon:\"speed\",onClick:R}),null),(0,r.Yr)(n,(0,o.a0)(D,{icon:\"maximize\",onClick:()=>{window.__vidaaBarButton&&window.__vidaaBarButton(\"fit\")}}),null),(0,r.Yr)(n,(0,o.a0)(D,{icon:\"network\",onClick:()=>{window.__vidaaBarButton&&window.__vidaaBarButton(\"stats\")}}),null),(0,r.Yr)(n,(0,o.a0)(D,{icon:\"cloud-sync\",onClick:()=>{window.__vidaaBarButton&&window.__vidaaBarButton(\"sync\")}}),null),"
+    },
+    {
+      "note": "Loading a stream clears the previous stream's error, which otherwise stays drawn over the new video (patches/head/player/next-source.js switches streams inside the player).",
+      "find": "load:(e,n)=>{m({type:\"command\",commandName:\"load\"",
+      "replace": "load:(e,n)=>{d(null),m({type:\"command\",commandName:\"load\""
     }
   ],
   "fixTrailingNewline": "ensure"
