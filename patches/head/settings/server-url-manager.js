@@ -25,6 +25,7 @@
     var HTTPS_SCAN_TIMEOUT_MS = 2500; // same, over https (name lookup + TLS)
     var SCAN_CONCURRENCY = 32;    // candidates probed in parallel
     var TEST_TIMEOUT_MS = 3000;   // Confirm-time ping timeout
+    var CONFIRM_TIMEOUT_MS = 6000; // sweep: the last probes may still hold the browser's connections
 
     // ── URL parsing / candidate building for the LAN sweep. ────────────────
     function parseUrlParts(url) {
@@ -51,38 +52,59 @@
         return m[1] + m[2] + ':' + port + (m[3] || '');
     }
 
-    function buildCandidates() {
+    // The browser keeps about 256 connections open at most, and one to an
+    // address where nothing lives stays open long after the probe gave up. So
+    // only the first ~250 candidates are really checked: ONE address per host,
+    // and the likeliest subnet first.
+    function onHttps() { return window.location.protocol === 'https:'; }
+
+    // Calls back with the two common home subnets, the one whose router
+    // answers (even with a refusal or a certificate error) first.
+    function rankSubnets(cb) {
+        var subnets = ['192.168.1', '192.168.0'], alive = {}, left = subnets.length;
+        subnets.forEach(function(sn) {
+            function settled(e) {
+                if (!(e && e.message === 'timed out')) alive[sn] = true;
+                if (--left === 0) cb(!alive[subnets[0]] && alive[subnets[1]] ? subnets.reverse() : subnets);
+            }
+            RT.fetchTimeout('https://' + sn + '.1/', SCAN_TIMEOUT_MS, { mode: 'no-cors' }).then(function() { settled(); }, settled);
+        });
+    }
+
+    function buildCandidates(subnets) {
         var out = [];
         var seen = {};
         function add(url) { if (url && !seen[url]) { seen[url] = true; out.push(url); } }
         var cur = parseUrlParts(window.__STREMIO_SERVER_URL__ || '');
-        var port = (cur && cur.port) || 11470;
-        function sweep(subnet) {
+        // 12470 is the same server's https port; __toStremioHttpsUrl maps to it.
+        var port = (cur && cur.port && cur.port !== 12470) ? cur.port : 11470;
+        function sweep(subnet, toHttps) {
             if (!subnet || subnet === '127.0.0') return; // the TV itself runs no server
-            for (var i = 1; i <= 254; i++) add('http://' + subnet + '.' + i + ':' + port);
+            for (var i = 1; i <= 254; i++) {
+                var u = 'http://' + subnet + '.' + i + ':' + port;
+                add(toHttps ? window.__toStremioHttpsUrl(u) : u);
+            }
         }
         // The configured server's own subnet first — the most common case is
         // the helper device's DHCP lease moving to a different address. Then
         // the two most common home-router defaults.
-        if (cur && cur.subnet) sweep(cur.subnet);
-        sweep('192.168.1');
-        sweep('192.168.0');
+        // From an https page the https addresses go first: the browser may block
+        // the plain http ones, or the video behind them.
+        function all(toHttps) {
+            if (cur && cur.subnet) sweep(cur.subnet, toHttps);
+            subnets.forEach(function(sn) { sweep(sn, toHttps); });
+        }
+        if (onHttps()) all(true);
+        all(false);
         return out;
     }
 
     // One reachability probe during the sweep: does ANYTHING answer on this
     // port? The runtime's fetchTimeout settles exactly once (with or without
     // AbortController support) so the worker always moves on.
-    // Calls back with the address that answered, or null. From an https page
-    // the browser may block the plain http address, so the server's https
-    // address is asked at the same time.
     function sweepOne(url, cb) {
-        var alt = window.location.protocol === 'https:' ? window.__toStremioHttpsUrl(url) : null;
-        var left = alt ? 2 : 1, done = false;
-        function hit(u) { if (!done) { done = true; cb(u); } }
-        function miss() { if (--left === 0 && !done) { done = true; cb(null); } }
-        RT.fetchTimeout(url + '/heartbeat', SCAN_TIMEOUT_MS).then(function() { hit(url); }, miss);
-        if (alt) RT.fetchTimeout(alt + '/heartbeat', HTTPS_SCAN_TIMEOUT_MS).then(function() { hit(alt); }, miss);
+        RT.fetchTimeout(url + '/heartbeat', /^https:/.test(url) ? HTTPS_SCAN_TIMEOUT_MS : SCAN_TIMEOUT_MS)
+            .then(function() { cb(url); }, function() { cb(null); });
     }
 
     // ── window.__autoDetectStremioServer(opts, onProgress, onDone) ─────────
@@ -104,15 +126,19 @@
         function add(url) { if (url && !seen[url]) { seen[url] = true; candidates.push(url); } }
 
         var extras = opts.extraCandidates || [];
-        for (var xi = 0; xi < extras.length; xi++) add(candidateUrl(extras[xi], 11470));
-        buildCandidates().forEach(add);
+        for (var xi = 0; xi < extras.length; xi++) {
+            var extra = candidateUrl(extras[xi], 11470);
+            if (onHttps()) add(window.__toStremioHttpsUrl(extra));
+            add(extra);
+        }
 
-        var total = candidates.length;
+        var total = 0;
         var checked = 0;
         var nextIdx = 0;
-        var confirming = 0;
+        var hits = [];            // answered, waiting to be confirmed
+        var confirming = false;
+        var parked = 0;           // workers waiting for the confirmation
         var currentSubnetLabel = '';
-        var winner = null;
 
         function finish(result) {
             if (stop.finished) return;
@@ -124,10 +150,13 @@
 
         function worker() {
             if (stop.cancelled || stop.finished) return;
+            // No new probes while a server is being confirmed: they fill the
+            // browser's connection pool and the confirmation times out.
+            if (confirming) { parked++; return; }
             if (nextIdx >= candidates.length) {
                 // All candidates dispatched; finish once the last in-flight
-                // probes (sweep + confirmation) have settled.
-                if (confirming === 0 && checked >= total) finish(winner);
+                // probes have settled.
+                if (checked >= total) finish(null);
                 return;
             }
             var url = candidates[nextIdx++];
@@ -138,18 +167,36 @@
                 checked++;
                 report();
                 if (!hit) { worker(); return; }
-                // Something answered on this port — confirm it is actually a
-                // Stremio server (GET /settings) and grab its version.
-                confirming++;
-                RT.probeServer(hit, function(res) {
-                    confirming--;
-                    if (!stop.cancelled && !stop.finished && res.reachable) { winner = { url: res.url, note: res.note }; finish(winner); return; }
-                    worker();
-                });
+                hits.push(hit);
+                confirmNext();
+                worker();
             });
         }
 
-        for (var w = 0; w < SCAN_CONCURRENCY; w++) worker();
+        // Something answered on this port — confirm it is actually a Stremio
+        // server (GET /settings) and grab its version. One at a time.
+        function confirmNext() {
+            if (confirming || stop.cancelled || stop.finished) return;
+            if (!hits.length) {
+                var n = parked;
+                parked = 0;
+                while (n-- > 0) worker();
+                return;
+            }
+            confirming = true;
+            RT.probeServer(hits.shift(), function(res) {
+                if (stop.cancelled || stop.finished) return;
+                if (res.reachable) { finish({ url: res.url, note: res.note }); return; }
+                confirming = false;
+                confirmNext();
+            }, CONFIRM_TIMEOUT_MS);
+        }
+
+        rankSubnets(function(subnets) {
+            buildCandidates(subnets).forEach(add);
+            total = candidates.length;
+            for (var w = 0; w < SCAN_CONCURRENCY; w++) worker();
+        });
 
         return { cancel: function() { stop.cancelled = true; finish(null); } };
     };
