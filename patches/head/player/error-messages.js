@@ -14,7 +14,7 @@
         if (msg.indexOf('not supported') !== -1 || msg === 'MEDIA_ERR_SRC_NOT_SUPPORTED') {
             // The same error covers dead links, torrents without a server and
             // unsupported formats, so do not blame the codec.
-            return 'The TV could not open this version. The link may be dead, it may be a torrent, or the TV does not support the file.';
+            return 'The TV could not open this version. The link may be dead, it may be a torrent (they need a streaming server), or the TV does not support the file.';
         }
         if (msg === 'MEDIA_ERR_DECODE') {
             return 'Video decode error \u2014 the codec may not be compatible. Try a different source or enable transcoding.';
