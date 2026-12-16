@@ -22,6 +22,7 @@
     var RT = window.__vidaaRuntime;
 
     var SCAN_TIMEOUT_MS = 1200;   // per-candidate probe timeout during the LAN sweep
+    var HTTPS_SCAN_TIMEOUT_MS = 2500; // same, over https (name lookup + TLS)
     var SCAN_CONCURRENCY = 32;    // candidates probed in parallel
     var TEST_TIMEOUT_MS = 3000;   // Confirm-time ping timeout
 
@@ -57,7 +58,7 @@
         var cur = parseUrlParts(window.__STREMIO_SERVER_URL__ || '');
         var port = (cur && cur.port) || 11470;
         function sweep(subnet) {
-            if (!subnet) return;
+            if (!subnet || subnet === '127.0.0') return; // the TV itself runs no server
             for (var i = 1; i <= 254; i++) add('http://' + subnet + '.' + i + ':' + port);
         }
         // The configured server's own subnet first — the most common case is
@@ -72,9 +73,16 @@
     // One reachability probe during the sweep: does ANYTHING answer on this
     // port? The runtime's fetchTimeout settles exactly once (with or without
     // AbortController support) so the worker always moves on.
+    // Calls back with the address that answered, or null. From an https page
+    // the browser may block the plain http address, so the server's https
+    // address is asked at the same time.
     function sweepOne(url, cb) {
-        RT.fetchTimeout(url + '/heartbeat', SCAN_TIMEOUT_MS)
-            .then(function() { cb(true); }, function() { cb(false); });
+        var alt = window.location.protocol === 'https:' ? window.__toStremioHttpsUrl(url) : null;
+        var left = alt ? 2 : 1, done = false;
+        function hit(u) { if (!done) { done = true; cb(u); } }
+        function miss() { if (--left === 0 && !done) { done = true; cb(null); } }
+        RT.fetchTimeout(url + '/heartbeat', SCAN_TIMEOUT_MS).then(function() { hit(url); }, miss);
+        if (alt) RT.fetchTimeout(alt + '/heartbeat', HTTPS_SCAN_TIMEOUT_MS).then(function() { hit(alt); }, miss);
     }
 
     // ── window.__autoDetectStremioServer(opts, onProgress, onDone) ─────────
@@ -133,7 +141,7 @@
                 // Something answered on this port — confirm it is actually a
                 // Stremio server (GET /settings) and grab its version.
                 confirming++;
-                RT.probeServer(url, function(res) {
+                RT.probeServer(hit, function(res) {
                     confirming--;
                     if (!stop.cancelled && !stop.finished && res.reachable) { winner = { url: res.url, note: res.note }; finish(winner); return; }
                     worker();
@@ -162,7 +170,8 @@
     }
 
     // Convert an http://a.b.c.d[:11470] LAN URL to Stremio Desktop's official
-    // wildcard TLS endpoint (https://a-b-c-d.519b6502d940.stremio.net:12470)
+    // wildcard TLS endpoint (https://a-b-c-d.519b6502d940.stremio.rocks:12470;
+    // the server answers there once "Enable remote HTTPS connections" is on)
     // so an https:// GitHub Pages origin can reach the LAN server without
     // Mixed Content blocking when the server's HTTPS endpoint is enabled.
     window.__toStremioHttpsUrl = function(httpUrl) {
@@ -170,7 +179,7 @@
         if (!m) return null;
         var port = m[5] ? parseInt(m[5], 10) : 11470;
         var httpsPort = (port === 11470) ? 12470 : port;
-        return 'https://' + m[1] + '-' + m[2] + '-' + m[3] + '-' + m[4] + '.519b6502d940.stremio.net:' + httpsPort;
+        return 'https://' + m[1] + '-' + m[2] + '-' + m[3] + '-' + m[4] + '.519b6502d940.stremio.rocks:' + httpsPort;
     };
 
     // TV browsers can block fetch checks from an https page to an http LAN
@@ -199,9 +208,23 @@
                     toast('✓ Streaming server reachable (heartbeat, ' + (Date.now() - t0) + ' ms)');
                     return;
                 }
+                var alt = window.location.protocol === 'https:' ? window.__toStremioHttpsUrl(url) : null;
+                if (alt) {
+                    // Same server, https address: switch to it when it answers.
+                    RT.probeServer(alt, function(res2) {
+                        if (res2.reachable) {
+                            window.__serverUrl.set(alt);
+                            toast('✓ Connected to the streaming server over https (' + res2.note + ')');
+                        } else notVerified(res);
+                    }, TEST_TIMEOUT_MS * 2);
+                    return;
+                }
+                notVerified(res);
+            });
+            function notVerified(res) {
                 var hint = window.__mixedContentHint(window.location.protocol, url);
                 toast('⚠ Could not verify ' + url + ' (' + res.note + '). The address is saved and will be retried.' + hint);
-            });
+            }
         }, TEST_TIMEOUT_MS);
     };
 

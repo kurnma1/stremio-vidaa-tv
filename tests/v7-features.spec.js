@@ -215,7 +215,7 @@ test.describe('Error enhancer', () => {
     const msg = await page.evaluate(() => {
       return window.__STREMIO_ERROR_ENHANCER__({ message: 'MEDIA_ERR_SRC_NOT_SUPPORTED', code: 4 });
     });
-    expect(msg).toContain('not supported');
+    expect(msg).toContain('could not open this version');
     expect(msg).toContain('streaming server');
   });
 
@@ -1006,7 +1006,7 @@ test.describe('Diagnostics', () => {
       };
     });
 
-    expect(results.httpsUrl).toBe('https://192-168-1-50.519b6502d940.stremio.net:12470');
+    expect(results.httpsUrl).toBe('https://192-168-1-50.519b6502d940.stremio.rocks:12470');
     expect(results.nonIpUrl).toBeNull();
     expect(results.av1NoSrv).toBe('av1-warn');
     expect(results.av1Srv).toBe('av1-server');

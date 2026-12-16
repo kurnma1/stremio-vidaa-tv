@@ -120,6 +120,29 @@
         window.location.replace(at === -1 ? link : link.slice(at));
     }
 
+    function toDetail(at) {
+        go('#/detail/' + encodeURIComponent(at.type) + '/' + encodeURIComponent(at.metaId) + '/' + encodeURIComponent(at.videoId));
+    }
+
+    // Looks for a Stremio server at home (only on the button press), connects
+    // to it, and goes back to the versions, where torrents can now play.
+    function findServer(at) {
+        function say(text, sticky) { window.__vidaaUI.toastTop(text, { id: 'dv-server-toast', sticky: sticky }); }
+        say('Looking for a Stremio server at home…', true);
+        window.__autoDetectStremioServer({}, function(p) {
+            say('Looking for a Stremio server at home… ' + p.checked + '/' + p.total, true);
+        }, function(res) {
+            if (!res || !res.url) {
+                say('No Stremio server accepted this app. The computer must be on with Stremio open, “Enable remote HTTPS connections” on, and NO_CORS set to 1.');
+                return;
+            }
+            window.__setStremioServerUrl(res.url);
+            failed = {};
+            say('✓ Connected to the Stremio server at ' + res.url.replace(/^https?:\/\//, '') + ' (' + res.note + '). Torrents can play now.');
+            if (at) toDetail(at);
+        });
+    }
+
     function show(err, hash) {
         // Only for the version on screen, once.
         if (window.location.hash !== hash || document.getElementById(MODAL_ID)) return;
@@ -145,11 +168,16 @@
         } else if (sameTitle) {
             help += ' There is no other version left to try.';
         }
+        if (torrents && !hasServer) {
+            var find = window.__vidaaUI.button('Find my Stremio server');
+            find.onclick = function() { m.close(); findServer(at); };
+            buttons.push(find);
+        }
         if (at) {
             var back = window.__vidaaUI.button('Show all versions');
             back.onclick = function() {
                 m.close();
-                go('#/detail/' + encodeURIComponent(at.type) + '/' + encodeURIComponent(at.metaId) + '/' + encodeURIComponent(at.videoId));
+                toDetail(at);
             };
             buttons.push(back);
         }
