@@ -25,7 +25,6 @@
     var HTTPS_SCAN_TIMEOUT_MS = 2500; // same, over https (name lookup + TLS)
     var SCAN_CONCURRENCY = 32;    // candidates probed in parallel
     var TEST_TIMEOUT_MS = 3000;   // Confirm-time ping timeout
-    var CONFIRM_TIMEOUT_MS = 6000; // sweep: the last probes may still hold the browser's connections
 
     // ── URL parsing / candidate building for the LAN sweep. ────────────────
     function parseUrlParts(url) {
@@ -99,12 +98,11 @@
         return out;
     }
 
-    // One reachability probe during the sweep: does ANYTHING answer on this
-    // port? The runtime's fetchTimeout settles exactly once (with or without
-    // AbortController support) so the worker always moves on.
+    // One probe per candidate, GET /settings: it finds the server and confirms
+    // that it is one in a single request. A second request can hang when the
+    // browser is out of connections.
     function sweepOne(url, cb) {
-        RT.fetchTimeout(url + '/heartbeat', /^https:/.test(url) ? HTTPS_SCAN_TIMEOUT_MS : SCAN_TIMEOUT_MS)
-            .then(function() { cb(url); }, function() { cb(null); });
+        RT.probeServer(url, cb, /^https:/.test(url) ? HTTPS_SCAN_TIMEOUT_MS : SCAN_TIMEOUT_MS);
     }
 
     // ── window.__autoDetectStremioServer(opts, onProgress, onDone) ─────────
@@ -135,9 +133,6 @@
         var total = 0;
         var checked = 0;
         var nextIdx = 0;
-        var hits = [];            // answered, waiting to be confirmed
-        var confirming = false;
-        var parked = 0;           // workers waiting for the confirmation
         var currentSubnetLabel = '';
 
         function finish(result) {
@@ -150,9 +145,6 @@
 
         function worker() {
             if (stop.cancelled || stop.finished) return;
-            // No new probes while a server is being confirmed: they fill the
-            // browser's connection pool and the confirmation times out.
-            if (confirming) { parked++; return; }
             if (nextIdx >= candidates.length) {
                 // All candidates dispatched; finish once the last in-flight
                 // probes have settled.
@@ -162,34 +154,13 @@
             var url = candidates[nextIdx++];
             var parts = parseUrlParts(url);
             currentSubnetLabel = parts ? (parts.host.replace(/\.\d+$/, '.x') + ':' + parts.port) : '';
-            sweepOne(url, function(hit) {
+            sweepOne(url, function(res) {
                 if (stop.cancelled || stop.finished) return;
                 checked++;
                 report();
-                if (!hit) { worker(); return; }
-                hits.push(hit);
-                confirmNext();
-                worker();
+                if (res.reachable) finish({ url: res.url, note: res.note });
+                else worker();
             });
-        }
-
-        // Something answered on this port — confirm it is actually a Stremio
-        // server (GET /settings) and grab its version. One at a time.
-        function confirmNext() {
-            if (confirming || stop.cancelled || stop.finished) return;
-            if (!hits.length) {
-                var n = parked;
-                parked = 0;
-                while (n-- > 0) worker();
-                return;
-            }
-            confirming = true;
-            RT.probeServer(hits.shift(), function(res) {
-                if (stop.cancelled || stop.finished) return;
-                if (res.reachable) { finish({ url: res.url, note: res.note }); return; }
-                confirming = false;
-                confirmNext();
-            }, CONFIRM_TIMEOUT_MS);
         }
 
         rankSubnets(function(subnets) {
